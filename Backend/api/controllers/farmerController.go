@@ -37,31 +37,23 @@ func CreateFarmer(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request"})
 	}
 
-	// ✅ ตรวจสอบว่า User ID มีอยู่ในฐานข้อมูล `users` หรือไม่
 	var user models.User
 	if err := database.DB.Where("userid = ?", req.UserID).First(&user).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User ID not found in users table"})
 	}
 
-	// ✅ ตรวจสอบว่าผู้ใช้เคยลงทะเบียนเป็น Farmer แล้วหรือไม่
 	var existingFarmer models.Farmer
 	err := database.DB.Where("userid = ?", req.UserID).First(&existingFarmer).Error
-
 	if err == nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "User is already registered as a farmer"})
 	} else if err != nil && err != gorm.ErrRecordNotFound {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Database error"})
 	}
 
-	// ✅ Log ที่ชัดเจนขึ้น (ไม่มี Error)
-	fmt.Println("UserID", req.UserID, "is not registered as a farmer yet. Proceeding with registration.")
-
-	// ✅ อัปเดต Role ของ User เป็น "farmer"
 	if err := database.DB.Model(&models.User{}).Where("userid = ?", req.UserID).Update("role", "farmer").Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update user role"})
 	}
 
-	// ✅ สร้าง FarmerID ใหม่ (YYNNNNN)
 	var sequence int64
 	if err := database.DB.Raw("SELECT nextval('farmer_id_seq')").Scan(&sequence).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate farmer ID"})
@@ -69,13 +61,11 @@ func CreateFarmer(c *fiber.Ctx) error {
 	yearPrefix := time.Now().Format("06")
 	farmerID := fmt.Sprintf("%s%05d", yearPrefix, sequence)
 
-	// ✅ รวม `address2` กับ `address`
 	fullAddress := strings.TrimSpace(req.Address)
 	if req.Address2 != nil && strings.TrimSpace(*req.Address2) != "" {
 		fullAddress = fullAddress + ", " + strings.TrimSpace(*req.Address2)
 	}
 
-	// ✅ รวม `area code` กับ `phone`
 	fullPhone := strings.TrimSpace(req.Phone)
 	if req.AreaCode != nil && strings.TrimSpace(*req.AreaCode) != "" {
 		areaCode := strings.TrimSpace(*req.AreaCode)
@@ -85,25 +75,21 @@ func CreateFarmer(c *fiber.Ctx) error {
 		fullPhone = areaCode + " " + fullPhone
 	}
 
-	// ✅ ตรวจสอบ `companyname` ถ้าว่างให้ใช้ "N/A"
 	companyName := strings.TrimSpace(req.CompanyName)
 	if companyName == "" {
 		companyName = "N/A"
 	}
 
-	// ✅ ถ้า `province` ว่างให้ใช้ `city`
 	province := strings.TrimSpace(req.Province)
 	if province == "" {
 		province = req.City
 	}
 
-	// ✅ ตรวจสอบ `email` ถ้าเป็น `""` ให้ใช้ NULL
 	email := sql.NullString{}
 	if strings.TrimSpace(req.Email) != "" {
 		email = sql.NullString{String: strings.TrimSpace(req.Email), Valid: true}
 	}
 
-	// ✅ แปลง `*string` เป็น `sql.NullString`
 	lineID := sql.NullString{}
 	if req.LineID != nil && strings.TrimSpace(*req.LineID) != "" {
 		lineID = sql.NullString{String: strings.TrimSpace(*req.LineID), Valid: true}
@@ -119,7 +105,6 @@ func CreateFarmer(c *fiber.Ctx) error {
 		locationLink = sql.NullString{String: strings.TrimSpace(*req.LocationLink), Valid: true}
 	}
 
-	// ✅ สร้างข้อมูล Farmer
 	farmer := models.Farmer{
 		FarmerID:     farmerID,
 		UserID:       req.UserID,
@@ -138,10 +123,43 @@ func CreateFarmer(c *fiber.Ctx) error {
 		Email:        email.String,
 	}
 
-	// ✅ บันทึกลง Database
 	if err := database.DB.Create(&farmer).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to save farmer data"})
 	}
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "Farmer registered successfully", "farmer_id": farmer.FarmerID})
+}
+
+func GetFarmerByID(c *fiber.Ctx) error {
+	farmerID := c.Params("id")
+
+	var farmer models.Farmer
+	if err := database.DB.Where("farmerid = ?", farmerID).First(&farmer).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Farmer not found"})
+	}
+
+	return c.JSON(farmer)
+}
+
+func UpdateFarmer(c *fiber.Ctx) error {
+	farmerID := c.Params("id")
+	var updates map[string]interface{}
+
+	if err := c.BodyParser(&updates); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request data"})
+	}
+
+	if err := database.DB.Model(&models.Farmer{}).Where("farmerid = ?", farmerID).Updates(updates).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update farmer data"})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "Farmer updated successfully"})
+}
+
+func DeleteFarmer(c *fiber.Ctx) error {
+	farmerID := c.Params("id")
+	if err := database.DB.Where("farmerid = ?", farmerID).Delete(&models.Farmer{}).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to delete farmer"})
+	}
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "Farmer deleted successfully"})
 }
